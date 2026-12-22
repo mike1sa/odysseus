@@ -1,0 +1,294 @@
+services:
+  odysseus:
+    # Unconfined seccomp so the agent sandbox can create user/mount/pid
+    # namespaces via bubblewrap (bwrap). The host's default profile blocks
+    # unshare(), which broke "containment unavailable (filesystem,
+    # process_tree)". See /home/game/odysseus Dockerfile (bubblewrap pkg).
+    security_opt:
+      - seccomp=unconfined
+    # Official multi-arch GHCR image (linux/amd64 + linux/arm64), published by
+    # the "ci / docker publish" workflow on every push to main and dev.
+    # Docker pulls this image when it is reachable, and only falls back to the
+    # local build below when the pull fails (e.g. no network on the host), so
+    # hosts without a build toolchain (Portainer stacks, etc.) get the
+    # registry build. For production, pin an immutable tag via ODYSSEUS_IMAGE
+    # — e.g. ghcr.io/odysseus-dev/odysseus:1.0.2-7c8070f (X.Y.Z-<sha>) — since
+    # :latest and bare :X.Y.Z tags move on every main push.
+    image: ${ODYSSEUS_IMAGE:-ghcr.io/odysseus-dev/odysseus:latest}
+    build: .
+    ports:
+      # Fronted by the `edge` Caddy service below, which owns the tailnet
+      # address/port (APP_BIND:APP_PORT). This loopback-only publish is for
+      # host-side debugging; nothing external can reach it.
+      - "127.0.0.1:${APP_INTERNAL_PORT:-7018}:7000"
+    volumes:
+      - ${APP_DATA_DIR:-./data}:/app/data:z
+      - ${APP_LOGS_DIR:-./logs}:/app/logs:z
+      # Cookbook remote-server SSH identity. Odysseus can generate a key here;
+      # add the shown public key to each remote server's authorized_keys.
+      - ${APP_DATA_DIR:-./data}/ssh:/app/.ssh:z
+      # Host user ssh config+keys (read-only) for the terminal bridge.
+      - /home/game/.ssh:/app/.ssh-host:ro
+      # Cookbook local model cache. Inside Docker, "Local" means the Odysseus
+      # container, so persist its HuggingFace cache under ./data/huggingface.
+      - ${APP_DATA_DIR:-./data}/huggingface:/app/.cache/huggingface:z
+      # Cookbook-installed Python CLIs/packages (vLLM, llama-cpp-python, etc.)
+      # land under /app/.local for the odysseus user. Persist them so a
+      # container recreate does not silently remove installed serve engines.
+      - ${APP_DATA_DIR:-./data}/local:/app/.local:z
+    extra_hosts:
+      # Lets the container reach local services on the Docker host, including
+      # Ollama at http://host.docker.internal:11434.
+      - "host.docker.internal:host-gateway"
+    environment:
+      - LLM_HOST=${LLM_HOST:-localhost}
+      - LLM_HOSTS=${LLM_HOSTS:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
+      - RESEARCH_LLM_ENDPOINT=${RESEARCH_LLM_ENDPOINT:-}
+      - HF_TOKEN=${HF_TOKEN:-}
+      - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}
+      - SEARXNG_INSTANCE=http://searxng:8080
+      # Claude: pin research to engines that return fetchable URLs here.
+      - SEARXNG_GENERAL_ENGINES=${SEARXNG_GENERAL_ENGINES:-yandex,mwmbl}
+      - SEARXNG_FALLBACK_ENGINES=${SEARXNG_FALLBACK_ENGINES:-yandex,mwmbl}
+      # The app always listens on 7000 inside the container (see ports above);
+      # in-process loopback tools (app_api, trigger_research, email, ...) must
+      # target that, not the host-published APP_PORT.
+      - ODYSSEUS_INTERNAL_BASE=http://127.0.0.1:7000
+      - CHROMADB_HOST=chromadb
+      - CHROMADB_PORT=8000
+      - DATABASE_URL=${DATABASE_URL:-sqlite:///./data/app.db}
+      - AUTH_ENABLED=${AUTH_ENABLED:-true}
+      - LOCALHOST_BYPASS=${LOCALHOST_BYPASS:-false}
+      - COMPANION_BASE_URL=${COMPANION_BASE_URL:-}
+      - ODYSSEUS_ADMIN_USER=${ODYSSEUS_ADMIN_USER:-admin}
+      - ODYSSEUS_ADMIN_PASSWORD=${ODYSSEUS_ADMIN_PASSWORD:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1}
+      - SECURE_COOKIES=${SECURE_COOKIES:-}
+      - EMBEDDING_URL=${EMBEDDING_URL:-}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-}
+      - EMBEDDING_API_KEY=${EMBEDDING_API_KEY:-}
+      - FASTEMBED_MODEL=${FASTEMBED_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      - FASTEMBED_CACHE_PATH=${FASTEMBED_CACHE_PATH:-}
+      - CLEANUP_INTERVAL_HOURS=${CLEANUP_INTERVAL_HOURS:-24}
+      - ODYSSEUS_INPROCESS_POLLERS=${ODYSSEUS_INPROCESS_POLLERS:-1}
+      - ODYSSEUS_INPROCESS_TASKS=${ODYSSEUS_INPROCESS_TASKS:-1}
+      - ODYSSEUS_QWEN_NATIVE_COMPACT_BUILTINS=${ODYSSEUS_QWEN_NATIVE_COMPACT_BUILTINS:-1}
+      - ODYSSEUS_QWEN_SUPPRESS_LOCAL_CONTEXT=${ODYSSEUS_QWEN_SUPPRESS_LOCAL_CONTEXT:-0}
+      - ODYSSEUS_CAPTURE_MODEL_REQUESTS=${ODYSSEUS_CAPTURE_MODEL_REQUESTS:-0}
+      - ODYSSEUS_MCP_EMAIL_OWNER=${ODYSSEUS_MCP_EMAIL_OWNER:-}
+      - ODYSSEUS_SCRIPT_HOST=${ODYSSEUS_SCRIPT_HOST:-localhost}
+      - ODYSSEUS_LOCAL_MCP_READ_TOOLS=${ODYSSEUS_LOCAL_MCP_READ_TOOLS:-}
+      - ODYSSEUS_LOCAL_MCP_WRITE_TOOLS=${ODYSSEUS_LOCAL_MCP_WRITE_TOOLS:-}
+      - ODYSSEUS_CHAT_UPLOAD_MAX_BYTES=${ODYSSEUS_CHAT_UPLOAD_MAX_BYTES:-10485760}
+      - ODYSSEUS_GALLERY_UPLOAD_MAX_BYTES=${ODYSSEUS_GALLERY_UPLOAD_MAX_BYTES:-104857600}
+      - ODYSSEUS_GALLERY_TRANSFORM_UPLOAD_MAX_BYTES=${ODYSSEUS_GALLERY_TRANSFORM_UPLOAD_MAX_BYTES:-26214400}
+      - ODYSSEUS_MEMORY_IMPORT_MAX_BYTES=${ODYSSEUS_MEMORY_IMPORT_MAX_BYTES:-10485760}
+      - ODYSSEUS_PERSONAL_UPLOAD_MAX_BYTES=${ODYSSEUS_PERSONAL_UPLOAD_MAX_BYTES:-26214400}
+      - ODYSSEUS_EMAIL_COMPOSE_UPLOAD_MAX_BYTES=${ODYSSEUS_EMAIL_COMPOSE_UPLOAD_MAX_BYTES:-26214400}
+      - ODYSSEUS_EDITOR_DRAFT_MAX_BYTES=${ODYSSEUS_EDITOR_DRAFT_MAX_BYTES:-268435456}
+      - ODYSSEUS_STT_MAX_AUDIO_BYTES=${ODYSSEUS_STT_MAX_AUDIO_BYTES:-26214400}
+      - ODYSSEUS_ICS_MAX_BYTES=${ODYSSEUS_ICS_MAX_BYTES:-10485760}
+      - ODYSSEUS_TTS_CACHE_MAX_BYTES=${ODYSSEUS_TTS_CACHE_MAX_BYTES:-524288000}
+      # Host workspace translation is opt-in. Keep the public compose file
+      # user-neutral; configure these in a local .env or use the host-workspace
+      # overlay with ODYSSEUS_HOST_WORKSPACE_DIR.
+      - ODYSSEUS_WORKSPACE_HOST_ROOT=${ODYSSEUS_WORKSPACE_HOST_ROOT:-}
+      - ODYSSEUS_WORKSPACE_CONTAINER_ROOT=${ODYSSEUS_WORKSPACE_CONTAINER_ROOT:-/workspace}
+      - ODYSSEUS_WORKSPACE_DEFAULT=${ODYSSEUS_WORKSPACE_DEFAULT:-}
+      # Local first-token watchdog in seconds; 0 disables it. Empty keeps the code default (60s).
+      - ODYSSEUS_FIRST_TOKEN_TIMEOUT=${ODYSSEUS_FIRST_TOKEN_TIMEOUT:-}
+      - DATA_BRAVE_API_KEY=${DATA_BRAVE_API_KEY:-}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - GOOGLE_PSE_CX=${GOOGLE_PSE_CX:-}
+      - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
+      - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      - GOOGLE_OAUTH_REDIRECT_URI=${GOOGLE_OAUTH_REDIRECT_URI:-}
+      # Externally reachable origin for MCP OAuth callbacks. The container
+      # always listens on 7000 and cannot see the host port map above, so
+      # remote MCP OAuth needs this set whenever the browser reaches
+      # Odysseus on anything other than http://localhost:7000.
+      - OAUTH_REDIRECT_BASE_URL=${OAUTH_REDIRECT_BASE_URL:-}
+      - TAVILY_API_KEY=${TAVILY_API_KEY:-}
+      - SERPER_API_KEY=${SERPER_API_KEY:-}
+      - YDC_API_KEY=${YDC_API_KEY:-}
+      # PUID / PGID select the non-root service user. Prepare existing
+      # volume contents for that identity before changing IDs.
+      # 1000 is the default first user on most Linux installs. If your
+      # host user has a different id, override here or via .env, e.g.:
+      #   PUID=1001
+      #   PGID=1001
+      # Find yours with:  id -u  /  id -g
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    depends_on:
+      searxng:
+        condition: service_healthy
+      chromadb:
+        condition: service_started
+    restart: unless-stopped
+
+  chromadb:
+    image: docker.io/chromadb/chroma:1.5.9@sha256:1e0b73a187a28757c572acba508c46f48c9e8b0acaf5c20e6d95cdedce1acdf6
+    ports:
+      - "${CHROMADB_BIND:-127.0.0.1}:8100:8000"
+    volumes:
+      # The image runs `chroma run /config.yaml`, whose persist_path is "/data".
+      # It declares no VOLUME, so anything written outside a mount lives in the
+      # container's writable layer and dies with it. /chroma/chroma is where
+      # pre-1.0 images kept the store; mounting there now catches nothing.
+      - chromadb-data:/data
+    environment:
+      - ANONYMIZED_TELEMETRY=FALSE
+    restart: unless-stopped
+
+  searxng:
+    # Pinned, not :latest — odysseus waits on searxng's healthcheck
+    # (depends_on: condition: service_healthy), so a broken upstream `latest`
+    # tag blocks the whole app from starting. 2026.6.2 crashes on boot with
+    # `KeyError: 'default_doi_resolver'`, failing the healthcheck (issue #1414).
+    # Update all default/GPU pins together after native startup and trust checks.
+    image: docker.io/searxng/searxng:2026.10.24-ef0ec03da@sha256:7c7cbe509429e82755104b2a95f52085a98633c95d53f44e4e905fa3a59f08c8
+    user: "${SEARXNG_UID:-977}:${SEARXNG_GID:-977}"
+    entrypoint: ["/usr/local/searxng/.venv/bin/python", "-I", "/tmp/searxng-bootstrap.py"]
+    ports:
+      - "127.0.0.1:${SEARXNG_HOST_PORT:-8080}:8080"
+    volumes:
+      - searxng-data:/etc/searxng
+      - ./config/searxng/settings.yml:/tmp/searxng-settings.yml.template:ro,z
+      - ./scripts/migrate_searxng_settings.py:/tmp/migrate-searxng-settings.py:ro,z
+      - ./docker/searxng/bootstrap.py:/tmp/searxng-bootstrap.py:ro,z
+    tmpfs:
+      - /var/cache/searxng:uid=${SEARXNG_UID:-977},gid=${SEARXNG_GID:-977},mode=0700
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8080/
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-}
+      - FORCE_OWNERSHIP=false
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "/usr/local/searxng/.venv/bin/python -c \"import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8080/healthz', timeout=5).read(1)\""]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  ntfy:
+    image: docker.io/binwiederhier/ntfy:v2.32.0@sha256:59250e1d8be2ee2186c4560322f625faef22ace380331f05b63f8842dbd62602
+    command: serve
+    ports:
+      - "${NTFY_BIND:-127.0.0.1}:8091:80"
+    volumes:
+      - ntfy-cache:/var/cache/ntfy
+    environment:
+      - NTFY_BASE_URL=${NTFY_BASE_URL:-http://localhost:8091}
+    restart: unless-stopped
+
+  # Tuta encrypted-mail bridge (github.com/spartanz51/tutabridge). Headless
+  # CLI reads/writes the Tuta mailbox over Tuta's own API and serves it as
+  # IMAP :1143 + SMTP :1025 with implicit TLS (self-signed cert, SAN=localhost
+  # only). Login happens once via `docker compose exec tutabridge init`
+  # (see /home/game/intel/scripts/tutabridge-init.sh).
+  # No host ports: only containers on odysseus_default can reach it.
+  tutabridge:
+    image: ghcr.io/spartanz51/tutabridge:0.2.0-rc.5
+    restart: unless-stopped
+    # Credentials live only in this root-owned (0600) env file. The image does
+    # not read it by itself; /home/game/intel/scripts/tutabridge-init.sh does.
+    env_file:
+      - /home/game/intel/secrets/tuta.env
+    volumes:
+      - tutabridge-data:/data
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # TLS-terminating front for Odysseus' mail client. Odysseus verifies TLS
+  # strictly (ssl.create_default_context) and the bridge's certificate is
+  # self-signed for localhost, so it cannot use `tutabridge:1143` directly.
+  # socat accepts plain IMAP/SMTP on this private compose network and
+  # re-encrypts towards the bridge. No host port is published and plaintext
+  # never leaves the odysseus_default bridge network.
+  tutabridge-plain:
+    image: docker.io/alpine/socat@sha256:9377a8c05fe81402d2f68885eb417d485c02c1456b9ca6b8b60ce09064252908
+    restart: unless-stopped
+    depends_on:
+      - tutabridge
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        socat TCP-LISTEN:1143,fork,reuseaddr OPENSSL:tutabridge:1143,verify=0 &
+        socat TCP-LISTEN:1025,fork,reuseaddr OPENSSL:tutabridge:1025,verify=0 &
+        wait
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # ------------------------------------------------------------------
+  # Live terminal pane. ttyd sidecar, only reachable through the `edge`
+  # forward_auth gate. See intel/reports/terminal-pane-build.md
+  # ------------------------------------------------------------------
+  terminal:
+    build:
+      context: /home/game/intel/odysseus-patches/terminal
+    image: ody-terminal:local
+    restart: unless-stopped
+    command:
+      - ttyd
+      - -W                          # writable (interactive stdin)
+      - -b
+      - /terminal                   # must match the Caddy handle path
+      - -p
+      - "7681"
+      - -O                          # reject foreign-origin websockets
+      - -a                          # accept ?arg=<startup command> (open_terminal)
+      - -t
+      - fontSize=13
+      - -t
+      - scrollback=10000
+      - -t
+      - 'fontSize=11.5'
+      - -t
+      - 'fontFamily=Fira Code, JetBrains Mono, Cascadia Code, ui-monospace, monospace'
+      - -t
+      - 'theme={"background":"#05080a","foreground":"#b7ffcf","cursor":"#00ff9c","cursorAccent":"#05080a","selectionBackground":"rgba(0,255,156,0.25)","black":"#0a0e14","red":"#ff5f6d","green":"#00ff9c","yellow":"#ffd166","blue":"#5aa9ff","magenta":"#c792ea","cyan":"#4de3d1","white":"#d7ffe6","brightBlack":"#3b4a45","brightRed":"#ff7b86","brightGreen":"#5affb0","brightYellow":"#ffe08a","brightBlue":"#84c1ff","brightMagenta":"#e0aaff","brightCyan":"#7df3e4","brightWhite":"#f0fff5"}'
+      - -m
+      - "4"
+      - /usr/local/bin/ody-start
+    volumes:
+      # Host keys are read-only; the entrypoint builds a writable ~/.ssh in
+      # the home volume (the host config's ControlMaster sockets live in ~/.ssh).
+      - /home/game/.ssh:/app/.ssh-host:ro
+      - ody-terminal-home:/home/ubuntu
+    expose:
+      - "7681"
+    security_opt:
+      - no-new-privileges:true
+
+  # Same-origin edge: keeps Odysseus on the existing tailnet address/port and
+  # gates /terminal/* with forward_auth against the Odysseus admin session.
+  edge:
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-7011}:8080"
+    volumes:
+      - /home/game/intel/odysseus-patches/terminal/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - odysseus
+      - terminal
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  tutabridge-data:
+  searxng-data:
+  chromadb-data:
+  ntfy-cache:
+  ody-terminal-home:

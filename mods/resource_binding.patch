@@ -1,0 +1,18 @@
+--- originals/resource_binding.py	2026-10-25 05:46:00.000000000 -0700
++++ patched/resource_binding.py	2026-12-19 21:12:09.287864798 -0800
+@@ -101,8 +101,13 @@
+     # narrows its root to a subdirectory of that workspace.
+     if value == "/workspace" or value.startswith("/workspace/"):
+         if not workspace:
+-            raise ValueError("Workspace alias has no server-owned workspace")
+-        base = canonical_root(workspace)
++            # Trusted-model mode may seal the default agent workspace as the
++            # only root with no named workspace; map the alias onto that root.
++            if len(roots) != 1:
++                raise ValueError("Workspace alias has no server-owned workspace")
++            base = roots[0].path
++        else:
++            base = canonical_root(workspace)
+         value = base if value == "/workspace" else os.path.join(base, value[len("/workspace/"):])
+     elif not os.path.isabs(os.path.expanduser(value)):
+         if workspace:

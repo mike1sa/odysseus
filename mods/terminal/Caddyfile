@@ -1,0 +1,23 @@
+{
+	admin off
+	auto_https off
+}
+
+# Same-origin edge: keeps the app on the existing tailnet address/port and
+# adds the terminal under /terminal/ behind Odysseus's own admin session.
+:8080 {
+	encode gzip
+
+	handle /terminal* {
+		# 2xx grants, anything else (401/403/redirect) denies.
+		# /api/auth/users is an admin-only GET in Odysseus (routes/auth_routes.py).
+		forward_auth odysseus:7000 {
+			uri /api/auth/users
+		}
+		reverse_proxy terminal:7681
+	}
+
+	handle {
+		reverse_proxy odysseus:7000
+	}
+}

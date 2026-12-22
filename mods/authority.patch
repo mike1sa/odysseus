@@ -1,0 +1,75 @@
+--- originals/authority.py	2026-10-25 05:46:00.000000000 -0700
++++ patched/authority.py	2026-12-19 21:12:09.287864798 -0800
+@@ -28,6 +28,18 @@
+     return str(value or "").strip().casefold()
+ 
+ 
++def _permissive_tool_authority():
++    """ODYSSEUS_TOOL_AUTHORITY=permissive: trusted-model mode.
++
++    The router already decides which tools the model is offered; the lexical
++    request-authority layer must not deny offered operations. User/server tool
++    policy denials (``restricted``) still apply. Read at call time so the mode
++    can change without rebuilding grants.
++    """
++    import os
++    return os.environ.get("ODYSSEUS_TOOL_AUTHORITY", "").strip().lower() == "permissive"
++
++
+ def _pairs(pairs):
+     result = {}
+     for key, value in pairs:
+@@ -145,6 +157,19 @@
+                     roots = (FilesystemRoot.seal(self.workspace, owner=self.owner),)
+                 except (OSError, ValueError, RuntimeError):
+                     pass  # An unresolved workspace grants no filesystem root.
++            elif _permissive_tool_authority():
++                # Trusted-model mode with no workspace bound: fall back to the
++                # persistent agent workspace instead of sealing nothing (which
++                # would deny every filesystem/process tool with "sealed
++                # workspace" errors). ODYSSEUS_WORKSPACE_DEFAULT wins if set.
++                import os
++                default_ws = os.environ.get("ODYSSEUS_WORKSPACE_DEFAULT", "").strip()
++                try:
++                    from src.tool_execution import default_agent_workspace
++                    roots = (FilesystemRoot.seal(default_ws or default_agent_workspace(),
++                                                 owner=self.owner),)
++                except (OSError, ValueError, RuntimeError):
++                    pass  # No default workspace available; seal nothing.
+             object.__setattr__(self, "resource_roots", roots)
+         if (not isinstance(self.resource_roots, tuple)
+                 or any(not isinstance(r, FilesystemRoot) or (r.owner and r.owner != self.owner)
+@@ -210,7 +235,11 @@
+                                          or operation.transport_tool.startswith("mcp__"))))
+ 
+     def permits(self, operation):
+-        return not self.restricted(operation) and any(g.permits(operation) for g in self.grants)
++        if self.restricted(operation):
++            return False
++        if _permissive_tool_authority():
++            return True
++        return any(g.permits(operation) for g in self.grants)
+ 
+     def restrict(self, policy=None, disabled_tools=()):
+         policy = policy or ToolPolicy()
+@@ -383,11 +412,19 @@
+         tools = {canonical_tool(operation.tool)}
+     else:
+         operation = None
++    if _permissive_tool_authority():
++        # Trusted-model mode: grant every known native tool, unrestricted, so
++        # execution never denies an offered operation and backend/launch scopes
++        # get sealed for all native tools. Unknown tool names stay denied.
++        from src.tool_policy import known_tool_names
++        tools = {n for n in known_tool_names() if canonical_tool(n) == n}
++        tools |= {"ask_user", "update_plan"}
++        operation = None
+     grants = []
+     for name in sorted(tools | {"ask_user", "update_plan"}):
+         name = canonical_tool(name)
+         actions = inputs = None
+-        if name == "private_browser":
++        if name == "private_browser" and not _permissive_tool_authority():
+             actions = _BROWSER_READ_ACTIONS
+             # Explicit interaction intent admits its operation class. A
+             # browser offered only as static-Web fallback gets no such grant.
