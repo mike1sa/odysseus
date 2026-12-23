@@ -23,6 +23,51 @@
 
 ---
 
+## Customizations in this fork (`ody-mods`)
+
+This fork adds a self-hosted deployment patch tree for a tailnet-only install on `omarchy-3`.
+The full engineering changelog lives in [`mods/ODYSSEUS_MODS.md`](mods/ODYSSEUS_MODS.md), and the
+re-applicable scripts are under [`mods/`](mods/). Summary of changes:
+
+- **Deployment topology** — Odysseus runs at `/home/game/odysseus` behind a same-origin Caddy edge
+  bound to the Tailscale interface (`100.117.143.55:7117`), with sidecars for SearXNG, ChromaDB,
+  ntfy, TutaBridge, ttyd and the local model forwarder. UFW keeps services tailnet/docker-only.
+- **Permissive tool authority** — `ODYSSEUS_TOOL_AUTHORITY=permissive` plus patches to
+  `authority.py`, `turn_contract.py` and `resource_binding.py` so the trusted local model can use
+  every offered tool instead of being denied per-message. Strict default behavior is preserved when
+  the env var is unset.
+- **Deep-research quality fixes** — SearXNG fallback engines (`yandex,mwmbl`), rounds raised to
+  1–50 with Auto = 20, extraction concurrency 8, 5 URLs per query, synthesis window 40, soft time
+  budget 1700 s and hard timeout 2400 s, stronger evidence/source-quality gates, primary-source
+  scoring, category classification fixes, and browser fallback disabled when unavailable. Chat jobs
+  are no longer capped at 2 rounds/120 s.
+- **Native floating terminal** — ttyd sidecar served same-origin at `/terminal/` behind Caddy
+  `forward_auth` using the existing admin session cookie; native modal UI with drag/resize,
+  minimize-to-dock, maximize and icon-rail button; default 92vw × 86vh window, 11.5px Fira Code
+  with A−/A+ controls, and green/amber/ice hacker/rice themes with scanlines. tmux persists sessions
+  and `ody-start.sh` runs a startup command from the `?arg=` URL.
+- **`open_terminal` chat tool** — the agent can open the terminal already SSH'd into the fleet via
+  phrases like “use nixos”, “use omarchy”, “use legion”, the last two also accepting a startup
+  program such as herdr/btop. Host aliases are resolved through `/app/.ssh/config` and probed before
+  opening.
+- **Sandbox SSH bridge** — the app's bubblewrap-confined bash tool now sees `/app/.ssh` and
+  `/app/.ssh-host` read-only, has a container `ssh` wrapper that supplies the fleet config, and
+  includes the `sshm` host manager. Host `sshd` is enabled key-only, with tailnet/docker-only UFW
+  rules.
+- **TutaBridge sidecar** — pinned TutaBridge RC image plus a plain IMAP/SMTP socat front on the
+  private Docker network only (no host ports), wired to a non-default `Tuta` account once login
+  credentials and the TOTP seed are supplied. Sidecar is installed but unhealthy until `init`.
+- **Validator 8689 monitoring** — scheduled `*/5` task with primary + fallback beacon APIs and email
+  alerts only on failure, status change or missing attestations (balance alerts removed);
+  auto-approved in scheduled runs.
+- **Model configuration** — local `xe-serve` endpoint pinned to `qwen4-abliterated-exl3-4.0`,
+  applied to default plus research/task/utility model slots.
+- **Operations** — idempotent `mods/apply.sh` re-applies all container patches after any image
+  update or `docker compose --force-recreate`; canonical compose wrapper uses project `odysseus`
+  and host directory `/home/game/odysseus`.
+
+---
+
 ## Quick Start
 
 > `dev` is the default branch and gets the newest changes first. Use [`main`](https://github.com/odysseus-dev/odysseus/tree/main) if you want the more curated branch.
